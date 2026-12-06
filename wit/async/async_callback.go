@@ -161,6 +161,18 @@ func SubtaskWait(status uint32) {
 		(<-channel)
 
 	case STATUS_RETURNED:
+		// The call already finished by the time the async-lowered import
+		// itself returned - no wait needed, but the subtask handle this
+		// status is packed with (subtask := status >> 4) still exists and
+		// still needs releasing, exactly like the STARTED path's own
+		// callback() does via subtaskDrop once ITS wait resolves (see the
+		// EVENT_SUBTASK/STATUS_RETURNED case above). Omitting this leaks
+		// one subtask-table slot per synchronously-completing call -
+		// against a fast local backend (nothing to actually wait on),
+		// calls complete synchronously far more often than not, so this
+		// accumulates quickly into host-side "cannot enter component
+		// instance" failures under real load.
+		subtaskDrop(subtask)
 
 	default:
 		panic(fmt.Sprintf("unexpected subtask status: %v", status))
