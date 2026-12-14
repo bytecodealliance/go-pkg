@@ -57,9 +57,8 @@ func waitFor(handle uint32) (event, payload uint32) {
 	return event, buf[1]
 }
 
-func SubtaskWait(status uint32) {
-	subtask := status >> 4
-	status = status & 0xF
+func SubtaskWait(packedStatus uint32) {
+	subtask, status := unpackSubtaskStatus(packedStatus)
 
 	switch status {
 	case STATUS_STARTING, STATUS_STARTED:
@@ -71,16 +70,12 @@ func SubtaskWait(status uint32) {
 
 	case STATUS_RETURNED:
 		// The call already finished by the time the async-lowered import
-		// itself returned - no wait needed, but the subtask handle this
-		// status is packed with (subtask := status >> 4) still exists and
-		// still needs releasing, exactly like the STARTED path just above
-		// does once its own wait resolves. Omitting this leaks one
-		// subtask-table slot per synchronously-completing call - against
-		// a fast local backend (nothing to actually wait on), calls
-		// complete synchronously far more often than not, so this
-		// accumulates quickly into host-side "cannot enter component
-		// instance" failures under real load.
-		subtaskDrop(subtask)
+		// itself returned - no wait needed. See subtaskNeedsDrop's doc
+		// comment for why this can't unconditionally subtaskDrop(subtask)
+		// the way the STARTED case above does.
+		if subtaskNeedsDrop(subtask) {
+			subtaskDrop(subtask)
+		}
 
 	default:
 		panic(fmt.Sprintf("unexpected subtask status: %v", status))
